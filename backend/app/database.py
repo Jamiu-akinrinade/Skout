@@ -35,7 +35,9 @@ def adapt_sql(sql: str) -> str:
 
 def db_execute(conn: Any, sql: str, params: Sequence[Any] = ()):
     """Executes SQL with dialect-safe placeholders on either Postgres or SQLite."""
-    return conn.execute(adapt_sql(sql), params)
+    cur = conn.cursor()
+    cur.execute(adapt_sql(sql), params)
+    return cur
 
 
 def ensure_db_dir() -> None:
