@@ -5,6 +5,8 @@ class Settings(BaseSettings):
     app_name: str = "Skout"
     timezone: str = "Africa/Lagos"
     database_path: str = "./data/outreach.db"
+    database_url: str = ""
+    cors_origins: str = ""
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"

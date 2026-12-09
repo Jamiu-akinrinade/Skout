@@ -1,9 +1,11 @@
 fastapi
 uvicorn[standard]
-psycopg2-binary
-apscheduler
+pydantic
+pydantic-settings
+email-validator
+APScheduler
 google-api-python-client
-google-auth-httplib2
 google-auth-oauthlib
 google-genai
-python-dotenv
+httpx
+psycopg2-binary

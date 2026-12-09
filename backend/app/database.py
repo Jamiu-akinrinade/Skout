@@ -1,9 +1,12 @@
 import os
 import sqlite3
 from contextlib import contextmanager
+from typing import Any, Sequence
 from urllib.parse import urlparse
+
 import psycopg2
 from psycopg2.extras import RealDictCursor
+
 from app.config import settings
 
 
@@ -23,6 +26,16 @@ def _normalize_postgres_url(url: str) -> str:
 
 def is_postgres() -> bool:
     return bool(_get_database_url())
+
+
+def adapt_sql(sql: str) -> str:
+    """Converts '?' SQLite placeholders to '%s' for PostgreSQL."""
+    return sql.replace("?", "%s") if is_postgres() else sql
+
+
+def db_execute(conn: Any, sql: str, params: Sequence[Any] = ()):
+    """Executes SQL with dialect-safe placeholders on either Postgres or SQLite."""
+    return conn.execute(adapt_sql(sql), params)
 
 
 def ensure_db_dir() -> None:

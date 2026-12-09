@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
-from app.database import get_db, init_db
+from app.database import db_execute, get_db, init_db
 from app.routers import campaigns, prospects, replies
 from app.services.scheduler_service import start_scheduler, stop_scheduler
 
@@ -20,10 +20,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 
+configured_origins = [
+    origin.strip()
+    for origin in (settings.cors_origins or "").split(",")
+    if origin.strip()
+]
+allow_origins = configured_origins if configured_origins else ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=allow_origins,
+    allow_credentials=bool(configured_origins),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -43,21 +50,31 @@ def dashboard_stats():
     """Returns summary metrics for the Skout PWA dashboard."""
     today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     with get_db() as conn:
-        campaigns_count = conn.execute("SELECT COUNT(*) AS cnt FROM campaigns").fetchone()["cnt"]
-        queued_count = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM prospects WHERE status = 'queued'"
+        campaigns_count = db_execute(
+            conn, "SELECT COUNT(*) AS cnt FROM campaigns"
         ).fetchone()["cnt"]
-        sent_count = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM prospects WHERE status IN ('sent', 'followed_up')"
+        queued_count = db_execute(
+            conn, "SELECT COUNT(*) AS cnt FROM prospects WHERE status = 'queued'"
         ).fetchone()["cnt"]
-        replied_count = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM prospects WHERE status IN ('replied', 'engaged')"
+        sent_count = db_execute(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM prospects WHERE status IN ('sent', 'followed_up')",
         ).fetchone()["cnt"]
-        unread_replies = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM messages WHERE direction = 'inbound' AND is_read = 0"
+        replied_count = db_execute(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM prospects WHERE status IN ('replied', 'engaged')",
         ).fetchone()["cnt"]
-        sent_today = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM messages WHERE direction = 'outbound' AND created_at LIKE ?",
+        unread_replies = db_execute(
+            conn,
+            "SELECT COUNT(*) AS cnt FROM messages WHERE direction = 'inbound' AND is_read = 0",
+        ).fetchone()["cnt"]
+        sent_today = db_execute(
+            conn,
+            """
+            SELECT COUNT(*) AS cnt
+            FROM messages
+            WHERE direction = 'outbound' AND CAST(created_at AS TEXT) LIKE ?
+            """,
             (f"{today_prefix}%",),
         ).fetchone()["cnt"]
 

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.config import settings
-from app.database import get_db
+from app.database import db_execute, get_db
 from app.services import gemini_service, gmail_service, telegram_service
 
 logger = logging.getLogger(__name__)
@@ -13,10 +13,13 @@ logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler(timezone=settings.timezone)
 
 
-def _parse_db_timestamp(value: str | None) -> datetime | None:
+def _parse_db_timestamp(value: str | datetime | None) -> datetime | None:
     if not value:
         return None
-    dt = datetime.fromisoformat(value)
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        dt = datetime.fromisoformat(str(value))
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt
@@ -24,11 +27,12 @@ def _parse_db_timestamp(value: str | None) -> datetime | None:
 
 def _sent_today_count(conn) -> int:
     today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    row = conn.execute(
+    row = db_execute(
+        conn,
         """
         SELECT COUNT(*) AS cnt
         FROM messages
-        WHERE direction = 'outbound' AND created_at LIKE ?
+        WHERE direction = 'outbound' AND CAST(created_at AS TEXT) LIKE ?
         """,
         (f"{today_prefix}%",),
     ).fetchone()
@@ -43,7 +47,8 @@ async def job_send_paced_outreach():
                 logger.info("Daily pitch limit reached (%s).", settings.daily_pitch_limit)
                 return
 
-            prospect = conn.execute(
+            prospect = db_execute(
+                conn,
                 """
                 SELECT
                     p.id,
@@ -61,7 +66,7 @@ async def job_send_paced_outreach():
                 WHERE p.status = 'queued' AND c.is_active = 1
                 ORDER BY p.created_at ASC, p.id ASC
                 LIMIT 1
-                """
+                """,
             ).fetchone()
 
         if not prospect:
@@ -91,7 +96,8 @@ async def job_send_paced_outreach():
 
         now_iso = datetime.now(timezone.utc).isoformat()
         with get_db() as conn:
-            conn.execute(
+            db_execute(
+                conn,
                 """
                 UPDATE prospects
                 SET status = 'sent',
@@ -107,7 +113,8 @@ async def job_send_paced_outreach():
                     prospect["id"],
                 ),
             )
-            conn.execute(
+            db_execute(
+                conn,
                 """
                 INSERT INTO messages (
                     prospect_id, direction, stage, subject, body, is_read, created_at
@@ -138,7 +145,8 @@ async def job_send_followups():
             if _sent_today_count(conn) >= settings.daily_pitch_limit:
                 return
 
-            candidates = conn.execute(
+            candidates = db_execute(
+                conn,
                 """
                 SELECT
                     p.id,
@@ -158,7 +166,7 @@ async def job_send_followups():
                   AND p.gmail_thread_id IS NOT NULL
                   AND p.sent_at IS NOT NULL
                   AND c.is_active = 1
-                """
+                """,
             ).fetchall()
 
         now = datetime.now(timezone.utc)
@@ -177,7 +185,8 @@ async def job_send_followups():
                 if not sent_dt or (now - sent_dt) < timedelta(days=wait_days):
                     continue
 
-                orig_msg = conn.execute(
+                orig_msg = db_execute(
+                    conn,
                     """
                     SELECT subject, body
                     FROM messages
@@ -211,7 +220,8 @@ async def job_send_followups():
 
             now_iso = now.isoformat()
             with get_db() as conn:
-                conn.execute(
+                db_execute(
+                    conn,
                     """
                     UPDATE prospects
                     SET status = 'followed_up',
@@ -221,7 +231,8 @@ async def job_send_followups():
                     """,
                     (now_iso, p["id"]),
                 )
-                conn.execute(
+                db_execute(
+                    conn,
                     """
                     INSERT INTO messages (
                         prospect_id, direction, stage, subject, body, is_read, created_at
@@ -249,7 +260,8 @@ async def job_poll_replies():
     """Polls tracked threads every poll_interval_minutes, classifies replies, and alerts Telegram."""
     try:
         with get_db() as conn:
-            tracked = conn.execute(
+            tracked = db_execute(
+                conn,
                 """
                 SELECT
                     p.id,
@@ -265,12 +277,13 @@ async def job_poll_replies():
                 JOIN campaigns c ON p.campaign_id = c.id
                 WHERE p.gmail_thread_id IS NOT NULL
                   AND p.status IN ('sent', 'followed_up', 'replied')
-                """
+                """,
             ).fetchall()
 
         for p in tracked:
             with get_db() as conn:
-                existing_replies = conn.execute(
+                existing_replies = db_execute(
+                    conn,
                     """
                     SELECT body
                     FROM messages
@@ -279,7 +292,8 @@ async def job_poll_replies():
                     (p["id"],),
                 ).fetchall()
 
-                orig_msg = conn.execute(
+                orig_msg = db_execute(
+                    conn,
                     """
                     SELECT body
                     FROM messages
@@ -318,7 +332,8 @@ async def job_poll_replies():
                 now_iso = datetime.now(timezone.utc).isoformat()
 
                 with get_db() as conn:
-                    conn.execute(
+                    db_execute(
+                        conn,
                         """
                         INSERT INTO messages (
                             prospect_id, direction, stage, subject, body,
@@ -336,7 +351,8 @@ async def job_poll_replies():
                         ),
                     )
                     next_status = "replied" if intent != "AUTO_REPLY" else p["status"]
-                    conn.execute(
+                    db_execute(
+                        conn,
                         """
                         UPDATE prospects
                         SET status = ?,
